@@ -159,38 +159,33 @@ Reset:
 
 .Linit_data_done:
     memw    // Make sure all writes are completed before proceeding. At this point, all static variables have been initialized.
+    j _xtensa_lx_rt_reset_continue
 "
 );
 
-// According to 4.4.7.2 of the xtensa isa, ccount and compare are undefined on
-// reset, set all values to zero to disable. ("timer interrupts are cleared by writing CCOMPARE[i]")
-#[cfg(any(
-    XCHAL_HAVE_TIMER0,
-    XCHAL_HAVE_TIMER1,
-    XCHAL_HAVE_TIMER2,
-    XCHAL_HAVE_TIMER3
-))]
-cfg_global_asm!(
-    #[cfg(XCHAL_HAVE_TIMER0)]
-    "wsr.ccompare0 a0",
-    #[cfg(XCHAL_HAVE_TIMER1)]
-    "wsr.ccompare1 a0",
-    #[cfg(XCHAL_HAVE_TIMER2)]
-    "wsr.ccompare2 a0",
-    #[cfg(XCHAL_HAVE_TIMER3)]
-    "wsr.ccompare3 a0",
-    "isync",
-);
-
+// Startup ordering on ESP32-S3: separate global_asm! blocks are not
+// guaranteed to be emitted in source order, so the continuation could end up
+// before Reset and Reset could fall through into exception code. The
+// continuation therefore lives in one explicitly labelled block in .rwtext
+// and Reset jumps to it. ESP32-S3 has timer0..2, so their CCOMPARE registers
+// are cleared unconditionally.
 global_asm!(
     "
-    l32r   a2, sym_init_start // vector table address
+    .section .rwtext,\"ax\",@progbits
+    .global _xtensa_lx_rt_reset_continue
+    .p2align 2
+_xtensa_lx_rt_reset_continue:
+    wsr.ccompare0 a0
+    wsr.ccompare1 a0
+    wsr.ccompare2 a0
+    isync
+    l32r   a2, sym_init_start
     wsr.vecbase a2
 
     l32r   a2, sym__post_init
     callx4 a2
 
-    l32r   a2, sym_main       // program entry point
+    l32r   a2, sym_main
     callx4 a2
     ",
 );
